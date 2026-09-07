@@ -1,36 +1,39 @@
-import { Input } from "../../components/input.js";
 import { Accordion } from "../../components/accordion.js";
+import { EVENT, REQUEST } from "../../protocol.js";
+import { Input } from "../../components/input.js";
 import { createGitControlState, removeHistoryEntry, sortHistoryVersions } from "./state.js";
-import { clonePlainState } from "../../utils/general-utils.js";
 
-const { Component, xml, useState, useEffect, onMounted, onWillDestroy } = owl;
+const { Component, xml, useState, useEffect, onWillDestroy } = owl;
 
+const IMPROVE_ERROR_TIMEOUT = 5000;
+
+/**
+ * Git control page.
+ *
+ * It sends named git requests and renders what the host reports back; the
+ * repository work itself lives in `GitService`/`GitClient`.
+ */
 export class GitControl extends Component {
 	static components = { Input, Accordion };
+	static props = { bridge: Object, init: Object };
 
 	setup() {
-		this.vscode = this.props.vscode;
+		this.bridge = this.props.bridge;
 		this._improveErrorTimer = null;
-		const savedState = this.vscode.getState() || {};
 
-		this.state = useState(createGitControlState(savedState));
+		this.state = useState({
+			...createGitControlState(this.bridge.getState()),
+			copilotAvailable: Boolean(this.props.init.copilotAvailable),
+		});
 
 		useEffect(
 			() => {
-				const prev = this.props.vscode.getState() || {};
-				const next = {
-					...prev,
+				this.bridge.persist({
 					gitHistory: this.state.history,
 					gitPaths: this.state.gitPaths,
 					gitCommitMessage: this.state.commitMessage,
-				};
-				const plain = clonePlainState(next);
-				this.props.vscode.setState(plain);
-				this.requestCurrentBranch();
-				this.props.vscode.postMessage({
-					command: "persistState",
-					state: plain,
 				});
+				this.requestCurrentBranch();
 			},
 			() => [
 				JSON.stringify(this.state.history),
@@ -39,61 +42,52 @@ export class GitControl extends Component {
 			],
 		);
 
-		onMounted(() => {
-			window.addEventListener("message", this.eventHandler.bind(this));
-		});
-		onWillDestroy(() => {
-			this.clearImproveErrorTimer();
-			window.removeEventListener("message", this.eventHandler.bind(this));
-		});
-	}
-
-	eventHandler(event) {
-		const message = event.data;
-		if (!message) {
-			return;
-		}
-		const { command, state } = message;
-		switch (command) {
-			case "restoreState":
-				if (state) {
-					if (state.gitHistory) {
-						this.state.history = state.gitHistory;
-					}
-					if (typeof state.gitCommitMessage === "string") {
-						this.state.commitMessage = state.gitCommitMessage;
-					}
-					if (message.clearBranchInput) {
-						this.state.branchName = "";
-					}
-				}
-				break;
-			case "gitOperationStart":
-				this.state.loading = true;
-				break;
-			case "gitOperationEnd":
-				this.state.loading = false;
-				this.requestCurrentBranch();
-				break;
-			case "resolvedCurrentBranch":
+		const off = this.bridge.onMany({
+			[EVENT.STATE_CHANGED]: message => this.applyState(message),
+			[EVENT.GIT_BUSY]: message => {
+				this.state.loading = Boolean(message.busy);
+			},
+			[EVENT.GIT_CURRENT_BRANCH]: message => {
 				this.state.currentBranch = (message.branch || "").trim();
-				break;
-			case "copilotStatus":
-				this.state.copilotAvailable = !!message.available;
-				break;
-			case "commitImproved":
+			},
+			[EVENT.AI_AVAILABILITY]: message => {
+				this.state.copilotAvailable = Boolean(message.available);
+			},
+			[EVENT.AI_COMMIT_IMPROVED]: message => {
 				this.clearImproveErrorTimer();
 				this.state.commitMessage = (message.text || "").trim();
 				this.state.improvingCommit = false;
 				this.state.improveError = "";
-				break;
-			case "commitError":
+			},
+			[EVENT.AI_COMMIT_FAILED]: message => {
 				this.state.improvingCommit = false;
 				this.state.improveError = (
 					message.message || "Failed to improve commit message."
 				).trim();
 				this.scheduleImproveErrorClear();
-				break;
+			},
+		});
+
+		onWillDestroy(() => {
+			this.clearImproveErrorTimer();
+			off();
+		});
+	}
+
+	applyState(message) {
+		const state = message.state;
+		if (!state) {
+			return;
+		}
+		this.bridge.adopt(state);
+		if (state.gitHistory) {
+			this.state.history = state.gitHistory;
+		}
+		if (typeof state.gitCommitMessage === "string") {
+			this.state.commitMessage = state.gitCommitMessage;
+		}
+		if (message.clearBranchInput) {
+			this.state.branchName = "";
 		}
 	}
 
@@ -102,13 +96,13 @@ export class GitControl extends Component {
 	}
 
 	removeGitPath(id) {
-		this.state.gitPaths = this.state.gitPaths.filter(p => p.id !== id);
+		this.state.gitPaths = this.state.gitPaths.filter(repo => repo.id !== id);
 	}
 
-	updateGitRepo(id, keyName, val) {
-		const record = this.state.gitPaths.find(p => p.id === id);
+	updateGitRepo(id, keyName, value) {
+		const record = this.state.gitPaths.find(repo => repo.id === id);
 		if (record) {
-			record[keyName] = val;
+			record[keyName] = value;
 		}
 	}
 
@@ -131,47 +125,38 @@ export class GitControl extends Component {
 		this._improveErrorTimer = window.setTimeout(() => {
 			this.state.improveError = "";
 			this._improveErrorTimer = null;
-		}, 5000);
+		}, IMPROVE_ERROR_TIMEOUT);
 	}
 
 	requestCurrentBranch() {
-		this.vscode.postMessage({
-			command: "resolveCurrentBranch",
-		});
+		this.bridge.send(REQUEST.GIT_CURRENT_BRANCH);
 	}
 
-	gitAction(action, opts = {}) {
-		const message = {
-			command: "gitCommand",
-			action,
-			...opts,
-		};
-		if (action === "removeHistory") {
-			const { version, branch } = opts;
-			removeHistoryEntry(this.state.history, version, branch);
-		}
-		if (action === "newBranch" || (action === "checkout" && !opts.branch)) {
+	forgetBranch(version, branch) {
+		removeHistoryEntry(this.state.history, version, branch);
+		this.bridge.send(REQUEST.GIT_FORGET_BRANCH, { version, branch });
+	}
+
+	gitAction(action, options = {}) {
+		const payload = { action, ...options };
+
+		if (action === "newBranch" || (action === "checkout" && !options.branch)) {
 			const branch = (this.state.branchName || "").trim();
 			if (!branch) {
-				this.vscode.postMessage({
-					command: "showWarning",
-					text: "Please enter a branch name.",
-				});
+				this.bridge.notify("warning", "Please enter a branch name.");
 				return;
 			}
-			message.branch = branch;
+			payload.branch = branch;
 		}
-		this.vscode.postMessage(message);
+
+		this.bridge.send(REQUEST.GIT_RUN, payload);
 	}
 
 	runCommitAction(amend = false) {
 		const commitMessage = (this.state.commitMessage || "").trim();
 		if (!amend && !commitMessage) {
 			this.state.commitValidation = "Commit message is required.";
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: "Please enter a commit message.",
-			});
+			this.bridge.notify("warning", "Please enter a commit message.");
 			return;
 		}
 
@@ -184,20 +169,14 @@ export class GitControl extends Component {
 	improveCommit() {
 		const commitMessage = (this.state.commitMessage || "").trim();
 		if (!commitMessage) {
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: "Please enter a commit message first.",
-			});
+			this.bridge.notify("warning", "Please enter a commit message first.");
 			return;
 		}
 
 		this.clearImproveErrorTimer();
 		this.state.improveError = "";
 		this.state.improvingCommit = true;
-		this.vscode.postMessage({
-			command: "improveCommit",
-			text: this.state.commitMessage,
-		});
+		this.bridge.send(REQUEST.IMPROVE_COMMIT, { text: commitMessage });
 	}
 
 	get versions() {
@@ -205,7 +184,7 @@ export class GitControl extends Component {
 	}
 
 	get repoCount() {
-		return this.state.gitPaths.filter(p => p.path.trim()).length;
+		return this.state.gitPaths.filter(repo => (repo.path || "").trim()).length;
 	}
 
 	static template = xml`
@@ -275,7 +254,7 @@ export class GitControl extends Component {
                                     <button class="icon-btn" t-att-disabled="state.loading" t-on-click="() => this.gitAction('checkout', {branch})" title="Checkout">
                                         <i class="codicon codicon-check" />
                                     </button>
-                                    <button class="icon-btn danger-btn" t-on-click="() => this.gitAction('removeHistory', {version, branch})" title="Remove from history">
+                                    <button class="icon-btn danger-btn" t-on-click="() => this.forgetBranch(version, branch)" title="Remove from history">
                                         <i class="codicon codicon-trash" />
                                     </button>
                                 </div>

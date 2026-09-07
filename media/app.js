@@ -1,14 +1,27 @@
-import { Server } from "./pages/server/Server.js";
+import { Bridge } from "./bridge.js";
+import { EVENT, SERVER_STATUS } from "./protocol.js";
 import { Config } from "./pages/config/Config.js";
 import { GitControl } from "./pages/git-control/GitControl.js";
-import { requestPersistedState } from "./utils/persistedState.js";
-import { clonePlainState } from "./utils/general-utils.js";
+import { Server } from "./pages/server/Server.js";
 
-const { Component, useState, useEffect, mount, xml } = owl;
-const vscode = acquireVsCodeApi();
+const { Component, useState, useEffect, onWillDestroy, mount, xml } = owl;
+
+const PAGES = [
+	{ name: "Server", title: "Start Server", icon: "codicon-run", component: Server },
+	{
+		name: "Config",
+		title: "Update Configurations",
+		icon: "codicon-settings",
+		iconOnly: true,
+		component: Config,
+	},
+	{ name: "Git", title: "Git Control", icon: "codicon-source-control", component: GitControl },
+];
 
 class App extends Component {
 	static components = { Server, Config, GitControl };
+	static props = { bridge: Object, init: Object };
+
 	static template = xml`
         <div class="page-list">
             <div class="page-list-main">
@@ -37,54 +50,47 @@ class App extends Component {
                 </t>
             </div>
         </div>
-        <t t-component="activeComponent" vscode="vscode" />
+        <t t-component="activeComponent" bridge="props.bridge" init="appState" />
     `;
 
 	setup() {
-		this.vscode = vscode;
-		const savedState = this.vscode.getState();
+		this.bridge = this.props.bridge;
+		this.pages = PAGES;
 
 		this.state = useState({
-			activePage: savedState?.activePage || this.pages[0].name,
+			activePage: this.bridge.getState().activePage || PAGES[0].name,
 		});
+
+		// Application-level state: seeded by the host's `app.init` payload and
+		// kept live, so a page that is unmounted and shown again does not fall
+		// back to a stale snapshot.
+		this.appState = useState({
+			cliOptions: this.props.init.cliOptions || [],
+			defaultCliOptions: this.props.init.defaultCliOptions || {},
+			server: this.props.init.server || { status: SERVER_STATUS.STOPPED },
+			project: this.props.init.project || null,
+			copilotAvailable: Boolean(this.props.init.copilotAvailable),
+		});
+
+		const off = this.bridge.onMany({
+			[EVENT.SERVER_STATUS]: message => {
+				this.appState.server = message.server || { status: SERVER_STATUS.STOPPED };
+			},
+			[EVENT.PROJECT_CHANGED]: message => {
+				this.appState.project = message.project;
+			},
+			[EVENT.AI_AVAILABILITY]: message => {
+				this.appState.copilotAvailable = Boolean(message.available);
+			},
+		});
+		onWillDestroy(off);
 
 		useEffect(
 			() => {
-				const prev = this.vscode.getState() || {};
-				const next = { ...prev, activePage: this.state.activePage };
-				const plain = clonePlainState(next) || next;
-				this.vscode.setState(plain);
-				this.vscode.postMessage({
-					command: "persistState",
-					state: plain,
-				});
+				this.bridge.persist({ activePage: this.state.activePage });
 			},
 			() => [this.state.activePage],
 		);
-	}
-
-	get pages() {
-		return [
-			{
-				name: "Server",
-				title: "Start Server",
-				icon: "codicon-run",
-				component: Server,
-			},
-			{
-				name: "Config",
-				title: "Update Configurations",
-				icon: "codicon-settings",
-				iconOnly: true,
-				component: Config,
-			},
-			{
-				name: "Git",
-				title: "Git Control",
-				icon: "codicon-source-control",
-				component: GitControl,
-			},
-		];
 	}
 
 	get mainPages() {
@@ -96,7 +102,8 @@ class App extends Component {
 	}
 
 	get activeComponent() {
-		return this.pages.find(pg => pg.name === this.state.activePage).component;
+		const page = this.pages.find(candidate => candidate.name === this.state.activePage);
+		return (page || this.pages[0]).component;
 	}
 
 	selectPage(page) {
@@ -105,9 +112,7 @@ class App extends Component {
 }
 
 (async () => {
-	const persistedState = await requestPersistedState(vscode);
-	if (persistedState) {
-		vscode.setState(persistedState);
-	}
-	mount(App, document.body);
+	const bridge = new Bridge(acquireVsCodeApi());
+	const init = (await bridge.initialize()) || {};
+	mount(App, document.body, { props: { bridge, init } });
 })();

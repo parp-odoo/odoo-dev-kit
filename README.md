@@ -36,6 +36,46 @@ Manage branches across all Odoo repositories together.
 | --- | --- | --- |
 | <img src="assets/images/config.png" alt="Config" width="240" /> | <img src="assets/images/server.png" alt="Server" width="240" /> | <img src="assets/images/git.png" alt="Git Control" width="240" /> |
 
+## Commands
+
+Available from the command palette (`Odoo Dev Kit: …`):
+
+| Command | Description |
+| --- | --- |
+| Start Odoo Server | Runs `odoo-bin` with the configured options |
+| Stop Odoo Server | Interrupts the running server |
+| Restart Odoo Server | Stops, then starts again |
+| Initialize Database | Drops the database and re-runs the server in install mode |
+| Upgrade Module | Restarts the server with `-u <modules>` |
+| Run Odoo Tests | Runs `--test-enable` in its own terminal |
+| Open Odoo Shell | Opens `odoo-bin shell` against the configured database |
+| Refresh Odoo Project | Re-detects `odoo-bin`, the python environment, and the branch version |
+
+## Settings
+
+| Setting | Description |
+| --- | --- |
+| `odooDevKit.odooBinPath` | Absolute path to `odoo-bin`; overrides the sidebar |
+| `odooDevKit.pythonPath` | Virtualenv directory, `bin/python`, or `bin/activate` |
+| `odooDevKit.addonsPaths` | Addons paths passed as `--addons-path` |
+| `odooDevKit.defaultDatabase` | Database used when the sidebar has none |
+
+When these are empty the extension falls back to the sidebar configuration, and
+then to an `odoo-bin` found in an open workspace folder.
+
+## Contributing
+
+The codebase is organized by feature, with the Odoo logic kept independent of
+the VS Code API — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+```bash
+npm install
+npm run compile        # type-check and build
+npm run lint
+npm test               # unit tests, no editor required
+npm run test:integration
+```
+
 ## Library Usage
 - **OWL**: used to build the sidebar UI.
 - **Codicons** → used for icons in the UI (buttons, actions, indicators)

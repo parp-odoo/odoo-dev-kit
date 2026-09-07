@@ -1,47 +1,42 @@
-import { Input } from "../../components/input.js";
 import { Accordion } from "../../components/accordion.js";
-import { cliOptions } from "../../utils/cli-options.js";
-import {
-	getFirstAddonPath,
-	getValidAddons,
-	getRunCommand,
-	getTestCommand as buildTestCommand,
-	validateRunConfiguration,
-	validateTestConfiguration as validateTestConfig,
-	getDropDbCommand,
-} from "./command-builder.js";
+import { EVENT, REQUEST, SERVER_STATUS, isServerActive } from "../../protocol.js";
+import { Input } from "../../components/input.js";
 import { createServerState } from "./state.js";
-import { clonePlainState } from "../../utils/general-utils.js";
 
-const { Component, xml, useState, useEffect } = owl;
+const { Component, xml, useState, useEffect, onWillDestroy } = owl;
 
+const INPUT_TYPE_BY_OPTION_TYPE = {
+	boolean: "checkbox",
+	text: "text",
+	number: "text",
+	list: "text",
+};
+
+/**
+ * Server page.
+ *
+ * It renders the configuration and asks the host to act on it. It no longer
+ * builds odoo-bin command lines, validates the environment, or decides whether
+ * the server is running: that all lives in the extension's feature services.
+ */
 export class Server extends Component {
 	static components = { Input, Accordion };
+	static props = { bridge: Object, init: Object };
 
 	setup() {
+		this.bridge = this.props.bridge;
+		this.cliOptions = this.props.init.cliOptions || [];
 		this._dbRequestId = 0;
 		this._lastAddonPath = "";
-		this.cliOptions = cliOptions;
-		this.vscode = this.props.vscode;
 
-		const savedState = this.vscode.getState() || {};
-
-		this.state = useState(createServerState(savedState));
+		this.state = useState(createServerState(this.bridge.getState(), this.props.init));
 
 		useEffect(
 			() => {
-				const prev = this.vscode.getState() || {};
-				const next = {
-					...prev,
+				this.bridge.persist({
 					params: this.state.params,
 					config: this.state.config,
 					testing: this.state.testing,
-				};
-				const plain = clonePlainState(next);
-				this.vscode.setState(plain);
-				this.vscode.postMessage({
-					command: "persistState",
-					state: plain,
 				});
 			},
 			() => [
@@ -51,47 +46,22 @@ export class Server extends Component {
 			],
 		);
 
-		useEffect(
-			() => {
-				const handler = event => {
-					const message = event.data;
-					if (message?.command === "serverStatus") {
-						this.state.isRunning = !!message.running;
-					}
-					if (message?.command === "resolvedDbName") {
-						if (message.requestId !== this._dbRequestId) {
-							return;
-						}
-						this.state.computedDbName = (message.dbName || "").trim();
-					}
-				};
-				window.addEventListener("message", handler);
-				return () => window.removeEventListener("message", handler);
+		const off = this.bridge.onMany({
+			[EVENT.SERVER_STATUS]: message => {
+				this.state.serverStatus = message.server?.status || SERVER_STATUS.STOPPED;
 			},
-			() => [],
-		);
+			[EVENT.DATABASE_NAME_RESOLVED]: message => {
+				if (message.requestId !== this._dbRequestId) {
+					return;
+				}
+				this.state.computedDbName = (message.dbName || "").trim();
+			},
+		});
+		onWillDestroy(off);
 
 		useEffect(
 			() => {
-				if (this.state.config.autoDetectDbName === false) {
-					return;
-				}
-				const currentDb = (this.state.params.database || "").trim();
-				if (currentDb) {
-					return;
-				}
-				const addonPath = this.getFirstAddonPath();
-				if (!addonPath || addonPath === this._lastAddonPath) {
-					return;
-				}
-				this._lastAddonPath = addonPath;
-				this.state.computedDbName = "";
-				const requestId = ++this._dbRequestId;
-				this.vscode.postMessage({
-					command: "resolveDbNameFromAddon",
-					addonPath,
-					requestId,
-				});
+				this.requestDatabaseName();
 			},
 			() => [
 				JSON.stringify(this.state.config.addons),
@@ -100,255 +70,34 @@ export class Server extends Component {
 		);
 	}
 
+	/* ----------------------------------------------------------------- */
+	/* Derived state                                                      */
+	/* ----------------------------------------------------------------- */
+
+	get isRunning() {
+		return isServerActive(this.state.serverStatus);
+	}
+
+	getValidAddons() {
+		return (this.state.config.addons || []).filter(addon => (addon.path || "").trim() !== "");
+	}
+
 	getFirstAddonPath() {
-		const addons = this.state.config.addons || [];
-		for (const addon of addons) {
-			const path = (addon.path || "").trim();
-			if (path) {
-				return path;
-			}
-		}
-		return getFirstAddonPath(this.state.config.addons || []);
+		const [first] = this.getValidAddons();
+		return first ? (first.path || "").trim() : "";
 	}
 
 	getEnabledOptions(group) {
 		const enabled = this.state.config.cliOptions?.[group.groupName] || {};
-		return group.options.filter(opt => enabled[opt.name] && opt.name !== "database");
+		return group.options.filter(option => enabled[option.name] && option.name !== "database");
 	}
 
 	getValue(option) {
 		return this.state.params[option.name] ?? (option.type === "boolean" ? false : "");
 	}
 
-	updateParam(option, value) {
-		this.state.params[option.name] = value;
-	}
-
-	updateDatabase(value) {
-		this.state.params.database = value;
-	}
-
-	toggleAddonEnabled(addon, value) {
-		const record = this.state.config.addons.find(a => a.id === addon.id);
-		if (record) {
-			record.enabled = !!value;
-		}
-	}
-
-	getValidAddons() {
-		return getValidAddons(this.state.config.addons || []);
-	}
-
-	shouldShowDatabaseField() {
-		const serverOptions = this.state.config.cliOptions?.Server || {};
-		return (
-			!!serverOptions.database ||
-			!!(this.state.params.database || "").trim() ||
-			!!(this.state.computedDbName || "").trim()
-		);
-	}
-
-	getRunCommand() {
-		const params = this.getResolvedParams();
-		return getRunCommand({
-			cliOptions: this.cliOptions,
-			config: this.state.config,
-			params,
-			runMode: this.state.runMode || "update",
-		});
-	}
-
-	validateRunConfiguration() {
-		return validateRunConfiguration(this.state.config, this.getResolvedParams());
-	}
-
-	getResolvedServerPort() {
-		const port = this.getResolvedParams()["http-port"];
-		return port !== undefined && port !== null ? String(port).trim() : "";
-	}
-
-	getResolvedTestingConfig() {
-		const rawPort = (this.state.testing.port || "").trim();
-		if (rawPort) {
-			return {
-				...this.state.testing,
-				port: rawPort,
-			};
-		}
-		const serverPort = this.state.params["http-port"];
-		return {
-			...this.state.testing,
-			port: serverPort !== undefined && serverPort !== null ? String(serverPort).trim() : "",
-		};
-	}
-
-	getTestCommand(testing = this.getResolvedTestingConfig()) {
-		return buildTestCommand({
-			config: this.state.config,
-			params: this.getResolvedParams(),
-			testing,
-		});
-	}
-
-	validateTestConfiguration(testing = this.getResolvedTestingConfig()) {
-		return validateTestConfig(this.state.config, this.getResolvedParams(), testing);
-	}
-
-	getDropDbCommand() {
-		return getDropDbCommand(this.getResolvedParams());
-	}
-
-	updateTestingField(key, value) {
-		this.state.testing[key] = value;
-	}
-
-	async copyRunCommand() {
-		const command = this.getRunCommand();
-		if (!command) {
-			this.vscode.postMessage({
-				command: "showMessage",
-				text: "No command to copy. Configure options first.",
-			});
-			return;
-		}
-		try {
-			if (navigator?.clipboard?.writeText) {
-				await navigator.clipboard.writeText(command);
-			} else {
-				const textarea = document.createElement("textarea");
-				textarea.value = command;
-				textarea.style.position = "fixed";
-				textarea.style.opacity = "0";
-				document.body.appendChild(textarea);
-				textarea.focus();
-				textarea.select();
-				document.execCommand("copy");
-				document.body.removeChild(textarea);
-			}
-			this.vscode.postMessage({
-				command: "showMessage",
-				text: "Run command copied to clipboard.",
-			});
-		} catch {
-			this.vscode.postMessage({
-				command: "showMessage",
-				text: "Failed to copy command.",
-			});
-		}
-	}
-
-	async runServer(runMode = "update") {
-		const validationErrors = this.validateRunConfiguration();
-		if (validationErrors.length) {
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: `Cannot run server: ${validationErrors.join(" ")}`,
-			});
-			return;
-		}
-		this.state.runMode = runMode;
-		const command = this.getRunCommand();
-		if (!command) {
-			this.vscode.postMessage({
-				command: "showMessage",
-				text: "No command to run. Configure options first.",
-			});
-			return;
-		}
-		this.vscode.postMessage({
-			command: "runCommand",
-			text: command,
-			port: this.getResolvedServerPort(),
-		});
-		this.state.isRunning = true;
-	}
-
-	async stopServer() {
-		this.vscode.postMessage({
-			command: "stopServer",
-		});
-		this.state.isRunning = false;
-	}
-
-	async dropDb() {
-		const command = this.getDropDbCommand();
-		const dbName = (this.getResolvedParams().database || "").trim();
-		if (!command) {
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: "Set a database name first.",
-			});
-			return;
-		}
-		this.vscode.postMessage({
-			command: "runDropDb",
-			text: command,
-			dbName,
-		});
-		await this.runServer("init");
-	}
-
-	async runTests() {
-		const testing = this.getResolvedTestingConfig();
-		const validationErrors = this.validateTestConfiguration(testing);
-		if (validationErrors.length) {
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: `Cannot run tests: ${validationErrors.join(" ")}`,
-			});
-			return;
-		}
-
-		const command = this.getTestCommand(testing);
-		if (!command) {
-			this.vscode.postMessage({
-				command: "showWarning",
-				text: "No test command to run. Configure test options first.",
-			});
-			return;
-		}
-
-		this.vscode.postMessage({
-			command: "runTestCommand",
-			text: command,
-			port: testing.port,
-		});
-	}
-
-	hasAnyEnabledCliOption() {
-		const groups = Object.values(this.state.config.cliOptions || {});
-		return groups.some(group => Object.values(group || {}).some(Boolean));
-	}
-
-	hasConfiguration() {
-		const hasAddons = this.getValidAddons().length > 0;
-		const hasCli = this.hasAnyEnabledCliOption();
-		const hasEnv =
-			(this.state.config.pythonVenv || "").trim() !== "" ||
-			(this.state.config.odooBinPath || "").trim() !== "";
-		return hasAddons || hasCli || hasEnv;
-	}
-
 	getInputTypeForOption(option) {
-		const inputOptionTypeMap = {
-			boolean: "checkbox",
-			text: "text",
-			number: "text",
-			list: "text",
-		};
-		return inputOptionTypeMap[option.type] || "text";
-	}
-
-	getResolvedParams() {
-		const params = {
-			...(this.state.params || {}),
-		};
-		const database = (params.database || "").trim();
-		const computedDbName = (this.state.computedDbName || "").trim();
-		if (!database && computedDbName) {
-			params.database = computedDbName;
-		}
-		return params;
+		return INPUT_TYPE_BY_OPTION_TYPE[option.type] || "text";
 	}
 
 	getOptionPlaceholder(option) {
@@ -363,30 +112,117 @@ export class Server extends Component {
 		return this.getOptionPlaceholder({ name: "database" });
 	}
 
+	shouldShowDatabaseField() {
+		const serverOptions = this.state.config.cliOptions?.Server || {};
+		return (
+			!!serverOptions.database ||
+			!!(this.state.params.database || "").trim() ||
+			!!(this.state.computedDbName || "").trim()
+		);
+	}
+
+	hasAnyEnabledCliOption() {
+		const groups = Object.values(this.state.config.cliOptions || {});
+		return groups.some(group => Object.values(group || {}).some(Boolean));
+	}
+
+	hasConfiguration() {
+		const hasEnv =
+			(this.state.config.pythonVenv || "").trim() !== "" ||
+			(this.state.config.odooBinPath || "").trim() !== "";
+		return this.getValidAddons().length > 0 || this.hasAnyEnabledCliOption() || hasEnv;
+	}
+
+	/* ----------------------------------------------------------------- */
+	/* Edition                                                            */
+	/* ----------------------------------------------------------------- */
+
+	updateParam(option, value) {
+		this.state.params[option.name] = value;
+	}
+
+	updateDatabase(value) {
+		this.state.params.database = value;
+	}
+
+	updateTestingField(key, value) {
+		this.state.testing[key] = value;
+	}
+
+	toggleAddonEnabled(addon, value) {
+		const record = this.state.config.addons.find(candidate => candidate.id === addon.id);
+		if (record) {
+			record.enabled = !!value;
+		}
+	}
+
+	/* ----------------------------------------------------------------- */
+	/* Actions                                                            */
+	/* ----------------------------------------------------------------- */
+
+	/** Asks the host for the `testdb-<version>` name of the first addon repo. */
+	requestDatabaseName() {
+		if (this.state.config.autoDetectDbName === false) {
+			return;
+		}
+		if ((this.state.params.database || "").trim()) {
+			return;
+		}
+
+		const addonPath = this.getFirstAddonPath();
+		if (!addonPath || addonPath === this._lastAddonPath) {
+			return;
+		}
+
+		this._lastAddonPath = addonPath;
+		this.state.computedDbName = "";
+		this._dbRequestId += 1;
+		this.bridge.send(REQUEST.RESOLVE_DATABASE_NAME, {
+			requestId: this._dbRequestId,
+			path: addonPath,
+		});
+	}
+
+	runServer(runMode = "update") {
+		this.bridge.send(REQUEST.START_SERVER, { runMode });
+	}
+
+	stopServer() {
+		this.bridge.send(REQUEST.STOP_SERVER);
+	}
+
+	initializeDatabase() {
+		this.bridge.send(REQUEST.INITIALIZE_DATABASE);
+	}
+
+	runTests() {
+		this.bridge.send(REQUEST.RUN_TESTS, { testing: { ...this.state.testing } });
+	}
+
 	static template = xml`
         <div class="server-container">
             <div class="main-title">Server Parameters</div>
 
             <div class="section-title">Actions</div>
             <div class="action-buttons">
-                <button class="icon-btn primary-btn" t-on-click="runServer" title="Run server">
+                <button class="icon-btn primary-btn" t-on-click="() => this.runServer()" title="Run server">
                     <i class="codicon codicon-debug-start"/>
                 </button>
-                <button class="icon-btn danger-btn" t-on-click="dropDb" title="Drop database">
+                <button class="icon-btn danger-btn" t-on-click="initializeDatabase" title="Drop database and reinitialize">
                     <i class="codicon codicon-trash"/>
                 </button>
                 <div class="action-right">
                     <button
-                        t-att-class="state.isRunning ? 'icon-btn stop-btn active' : 'icon-btn stop-btn'"
-                        t-att-disabled="!state.isRunning"
+                        t-att-class="isRunning ? 'icon-btn stop-btn active' : 'icon-btn stop-btn'"
+                        t-att-disabled="!isRunning"
                         t-on-click="stopServer"
                         title="Stop server"
                     >
                         <i class="codicon codicon-debug-stop"/>
                     </button>
                     <span
-                        t-att-class="state.isRunning ? 'running-indicator active' : 'running-indicator'"
-                        title="Server running"
+                        t-att-class="isRunning ? 'running-indicator active' : 'running-indicator'"
+                        t-att-title="'Server ' + state.serverStatus"
                     />
                 </div>
             </div>

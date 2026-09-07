@@ -1,22 +1,9 @@
 import { Accordion } from "../../components/accordion.js";
 import { Input } from "../../components/input.js";
-import { cliOptions } from "../../utils/cli-options.js";
-import { clonePlainState } from "../../utils/general-utils.js";
-import { getInitialConfigState, countActiveOptions } from "./state.js";
+import { countActiveOptions, getInitialConfigState } from "./state.js";
+import { normalizePath, resolveOdooRootFromBinPath } from "../../utils/paths.js";
 
 const { Component, xml, useState, useEffect } = owl;
-
-function stripOptionalQuotes(value) {
-	const str = String(value || "").trim();
-	if ((str.startsWith('"') && str.endsWith('"')) || (str.startsWith("'") && str.endsWith("'"))) {
-		return str.slice(1, -1).trim();
-	}
-	return str;
-}
-
-function normalizePath(value) {
-	return stripOptionalQuotes(value).replace(/\\/g, "/").replace(/\/+$/g, "");
-}
 
 function joinPath(root, segment) {
 	const sep = root.includes("\\") ? "\\" : "/";
@@ -24,183 +11,153 @@ function joinPath(root, segment) {
 	return `${cleanedRoot}${sep}${segment}`;
 }
 
-function resolveOdooRootFromBinPath(odooBinPath) {
-	const raw = stripOptionalQuotes(odooBinPath);
-	if (!raw || raw === "odoo-bin") {
-		return "";
-	}
-	// Only auto-detect when an absolute-ish path is provided.
-	if (!/[\\/]/.test(raw)) {
-		return "";
-	}
-	return raw.replace(/[\\/][^\\/]*$/g, "");
-}
-
+/**
+ * Configuration page.
+ *
+ * It writes the sidebar configuration into workspace state; the host's
+ * `ProjectService` reads it back and turns it into an `OdooProject`.
+ */
 export class Config extends Component {
 	static components = { Accordion, Input };
+	static props = { bridge: Object, init: Object };
 
 	setup() {
-		this.cliOptions = cliOptions;
-
-		const savedState = this.props.vscode.getState();
+		this.bridge = this.props.bridge;
+		this.cliOptions = this.props.init.cliOptions || [];
 
 		this.state = useState({
-			config: getInitialConfigState(savedState),
+			config: getInitialConfigState(
+				this.bridge.getState(),
+				this.props.init.defaultCliOptions || {},
+			),
 		});
 
+		// Deriving the community addons path and the git repo from odoo-bin is a
+		// convenience, so the user only has to fill in one field.
 		useEffect(
-			() => {
-				const odooRoot = resolveOdooRootFromBinPath(this.state.config.odooBinPath);
-				if (!odooRoot) {
-					return;
-				}
-
-				const communityAddonsPath = joinPath(odooRoot, "addons");
-				const normalizedCommunity = normalizePath(communityAddonsPath);
-
-				let didChange = false;
-
-				// Auto-populate "community" addons path
-				const addons = this.state.config.addons || [];
-				const communityRecord = addons.find(a => {
-					const name = String(a?.name || "")
-						.trim()
-						.toLowerCase();
-					const path = normalizePath(a?.path || "");
-					return name === "community" || path === normalizedCommunity;
-				});
-
-				if (communityRecord) {
-					if (normalizePath(communityRecord.path) !== normalizedCommunity) {
-						communityRecord.path = communityAddonsPath;
-						didChange = true;
-					}
-					if (!String(communityRecord.name || "").trim()) {
-						communityRecord.name = "community";
-						didChange = true;
-					}
-					if (communityRecord.enabled === false) {
-						communityRecord.enabled = true;
-						didChange = true;
-					}
-				} else {
-					const emptyRecord = addons.find(
-						a => !String(a?.name || "").trim() && !String(a?.path || "").trim(),
-					);
-					if (emptyRecord) {
-						emptyRecord.name = "community";
-						emptyRecord.path = communityAddonsPath;
-						emptyRecord.enabled = true;
-					} else {
-						addons.unshift({
-							id: Date.now(),
-							name: "community",
-							path: communityAddonsPath,
-							enabled: true,
-						});
-					}
-					didChange = true;
-				}
-
-				// Auto-add repo to Git Repositories list (base: odoo, dev: odoo-dev)
-				const prev = this.props.vscode.getState() || {};
-				const gitPaths = Array.isArray(prev.gitPaths) ? [...prev.gitPaths] : [];
-				const normalizedRoot = normalizePath(odooRoot);
-				const existingRepo = gitPaths.find(
-					gp => normalizePath(gp?.path || "") === normalizedRoot,
-				);
-
-				if (existingRepo) {
-					let didUpdateRepo = false;
-					if (!String(existingRepo.base || "").trim()) {
-						existingRepo.base = "odoo";
-						didUpdateRepo = true;
-					}
-					if (!String(existingRepo.dev || "").trim()) {
-						existingRepo.dev = "odoo-dev";
-						didUpdateRepo = true;
-					}
-					if (didUpdateRepo) {
-						const next = { ...prev, gitPaths };
-						const plain = clonePlainState(next);
-						this.props.vscode.setState(plain);
-						this.props.vscode.postMessage({
-							command: "persistState",
-							state: plain,
-						});
-					}
-				} else {
-					const emptyGp = gitPaths.find(gp => !String(gp?.path || "").trim());
-					if (emptyGp) {
-						emptyGp.path = odooRoot;
-						emptyGp.base = emptyGp.base || "odoo";
-						emptyGp.dev = emptyGp.dev || "odoo-dev";
-					} else {
-						gitPaths.push({
-							id: Date.now(),
-							path: odooRoot,
-							base: "odoo",
-							dev: "odoo-dev",
-						});
-					}
-					const next = { ...prev, gitPaths };
-					const plain = clonePlainState(next);
-					this.props.vscode.setState(plain);
-					this.props.vscode.postMessage({
-						command: "persistState",
-						state: plain,
-					});
-				}
-
-				if (didChange) {
-					// Trigger persist effect
-					this.state.config.addons = [...addons];
-				}
-			},
+			() => this.autoDetectFromOdooBin(),
 			() => [this.state.config.odooBinPath],
 		);
 
 		useEffect(
 			() => {
-				const prev = this.props.vscode.getState() || {};
-				const next = {
-					...prev,
-					config: this.state.config,
-				};
-				const plain = clonePlainState(next);
-				this.props.vscode.setState(plain);
-				this.props.vscode.postMessage({
-					command: "persistState",
-					state: plain,
-				});
+				this.bridge.persist({ config: this.state.config });
 			},
 			() => [JSON.stringify(this.state.config)],
 		);
 	}
 
-	addPath() {
-		this.state.config.addons.push({
-			id: Date.now(),
-			name: "",
-			path: "",
-			enabled: true,
+	autoDetectFromOdooBin() {
+		const odooRoot = resolveOdooRootFromBinPath(this.state.config.odooBinPath);
+		if (!odooRoot) {
+			return;
+		}
+
+		const changedAddons = this.ensureCommunityAddon(odooRoot);
+		this.ensureGitRepository(odooRoot);
+
+		if (changedAddons) {
+			// Reassign so the persist effect observes the change.
+			this.state.config.addons = [...this.state.config.addons];
+		}
+	}
+
+	ensureCommunityAddon(odooRoot) {
+		const communityAddonsPath = joinPath(odooRoot, "addons");
+		const normalizedCommunity = normalizePath(communityAddonsPath);
+		const addons = this.state.config.addons || [];
+
+		const existing = addons.find(addon => {
+			const name = String(addon?.name || "").trim().toLowerCase();
+			return name === "community" || normalizePath(addon?.path || "") === normalizedCommunity;
 		});
+
+		if (existing) {
+			let changed = false;
+			if (normalizePath(existing.path) !== normalizedCommunity) {
+				existing.path = communityAddonsPath;
+				changed = true;
+			}
+			if (!String(existing.name || "").trim()) {
+				existing.name = "community";
+				changed = true;
+			}
+			if (existing.enabled === false) {
+				existing.enabled = true;
+				changed = true;
+			}
+			return changed;
+		}
+
+		const empty = addons.find(
+			addon => !String(addon?.name || "").trim() && !String(addon?.path || "").trim(),
+		);
+		if (empty) {
+			empty.name = "community";
+			empty.path = communityAddonsPath;
+			empty.enabled = true;
+		} else {
+			addons.unshift({
+				id: Date.now(),
+				name: "community",
+				path: communityAddonsPath,
+				enabled: true,
+			});
+		}
+		return true;
+	}
+
+	ensureGitRepository(odooRoot) {
+		const saved = this.bridge.getState();
+		const gitPaths = Array.isArray(saved.gitPaths) ? [...saved.gitPaths] : [];
+		const normalizedRoot = normalizePath(odooRoot);
+		const existing = gitPaths.find(repo => normalizePath(repo?.path || "") === normalizedRoot);
+
+		if (existing) {
+			const needsBase = !String(existing.base || "").trim();
+			const needsDev = !String(existing.dev || "").trim();
+			if (!needsBase && !needsDev) {
+				return;
+			}
+			existing.base = existing.base || "odoo";
+			existing.dev = existing.dev || "odoo-dev";
+		} else {
+			const empty = gitPaths.find(repo => !String(repo?.path || "").trim());
+			if (empty) {
+				empty.path = odooRoot;
+				empty.base = empty.base || "odoo";
+				empty.dev = empty.dev || "odoo-dev";
+			} else {
+				gitPaths.push({ id: Date.now(), path: odooRoot, base: "odoo", dev: "odoo-dev" });
+			}
+		}
+
+		this.bridge.persist({ gitPaths });
+	}
+
+	addPath() {
+		this.state.config.addons.push({ id: Date.now(), name: "", path: "", enabled: true });
 	}
 
 	removePath(id) {
-		this.state.config.addons = this.state.config.addons.filter(a => a.id !== id);
+		this.state.config.addons = this.state.config.addons.filter(addon => addon.id !== id);
 	}
 
 	updateAddon(id, field, value) {
-		const record = this.state.config.addons.find(a => a.id === id);
+		const record = this.state.config.addons.find(addon => addon.id === id);
 		if (record) {
 			record[field] = value;
 		}
 	}
 
+	updateEnvironment(field, value) {
+		// Stored verbatim; the host normalizes quotes and separators when it
+		// resolves the project.
+		this.state.config[field] = value;
+	}
+
 	toggleCliOption(group, option, value) {
 		const groupName = group.groupName;
-
 		this.state.config.cliOptions = {
 			...this.state.config.cliOptions,
 			[groupName]: {
@@ -234,14 +191,14 @@ export class Config extends Component {
                     <div class="cli-key">Python venv</div>
                     <div class="cli-input">
                         <Input type="'text'" value="state.config.pythonVenv" placeholder="'/path/to/venv, /path/to/bin/python, or /path/to/bin/activate'"
-                            onChange="(val) => this.state.config.pythonVenv = val" />
+                            onChange="(val) => this.updateEnvironment('pythonVenv', val)" />
                     </div>
                 </div>
                 <div class="option-row">
                     <div class="cli-key">Odoo bin</div>
                     <div class="cli-input">
                         <Input type="'text'" value="state.config.odooBinPath" placeholder="'/path/to/odoo-bin'"
-                            onChange="(val) => this.state.config.odooBinPath = val" />
+                            onChange="(val) => this.updateEnvironment('odooBinPath', val)" />
                     </div>
                 </div>
             </div>

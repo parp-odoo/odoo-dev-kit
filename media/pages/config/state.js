@@ -1,56 +1,40 @@
-export const DEFAULT_CLI_OPTIONS_STATE = {
-	Server: {
-		database: true,
-		init: true,
-		update: true,
-	},
-	Developer: {
-		dev: true,
-	},
-	"Demo Data": {
-		"with-demo": true,
-		"without-demo": true,
-	},
-};
+/**
+ * Config page state.
+ *
+ * The catalog of CLI options and the defaults now come from the extension host
+ * in the `app.init` payload, so this file only knows how to merge them.
+ */
 
-export function mergeCliOptionsWithDefaults(cliOptions = {}) {
+export function mergeCliOptionsWithDefaults(cliOptions = {}, defaults = {}) {
 	const merged = {};
 
 	for (const [groupName, options] of Object.entries(cliOptions || {})) {
 		merged[groupName] = { ...(options || {}) };
 	}
 
-	for (const [groupName, defaults] of Object.entries(DEFAULT_CLI_OPTIONS_STATE)) {
-		merged[groupName] = {
-			...defaults,
-			...(merged[groupName] || {}),
-		};
+	for (const [groupName, groupDefaults] of Object.entries(defaults || {})) {
+		merged[groupName] = { ...groupDefaults, ...(merged[groupName] || {}) };
 	}
 
 	return merged;
 }
 
-export const DEFAULT_CONFIG_STATE = {
-	addons: [{ id: 1, name: "", path: "", enabled: true }],
-	cliOptions: mergeCliOptionsWithDefaults(),
-	pythonVenv: "",
-	odooBinPath: "",
-	autoDetectDbName: true,
-};
-
-export function getInitialConfigState(savedState) {
-	const savedConfig = savedState?.config || {};
-	if (savedState?.config) {
-		return {
-			...DEFAULT_CONFIG_STATE,
-			...savedConfig,
-			cliOptions: mergeCliOptionsWithDefaults(savedConfig.cliOptions || {}),
-		};
-	}
-
+export function defaultConfigState(defaults = {}) {
 	return {
-		...DEFAULT_CONFIG_STATE,
-		cliOptions: mergeCliOptionsWithDefaults(),
+		addons: [{ id: 1, name: "", path: "", enabled: true }],
+		cliOptions: mergeCliOptionsWithDefaults({}, defaults),
+		pythonVenv: "",
+		odooBinPath: "",
+		autoDetectDbName: true,
+	};
+}
+
+export function getInitialConfigState(savedState, defaults = {}) {
+	const savedConfig = savedState?.config || {};
+	return {
+		...defaultConfigState(defaults),
+		...savedConfig,
+		cliOptions: mergeCliOptionsWithDefaults(savedConfig.cliOptions || {}, defaults),
 	};
 }
 

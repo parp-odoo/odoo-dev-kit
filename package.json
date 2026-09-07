@@ -17,8 +17,7 @@
     "icon": "assets/logo.png",
     "activationEvents": [
         "onStartupFinished",
-        "onView:odoo-dev-kit-sidebar",
-        "onCommand:odoo-dev-kit.helloOdoo"
+        "onView:odoo-dev-kit-sidebar"
     ],
     "main": "./out/extension.js",
     "extensionSuggestions": [
@@ -27,10 +26,74 @@
     "contributes": {
         "commands": [
             {
-                "command": "odoo-dev-kit.helloOdoo",
-                "title": "Hello Odoo"
+                "command": "odoo-dev-kit.startServer",
+                "title": "Start Odoo Server",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.stopServer",
+                "title": "Stop Odoo Server",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.restartServer",
+                "title": "Restart Odoo Server",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.initializeDatabase",
+                "title": "Initialize Database",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.upgradeModule",
+                "title": "Upgrade Module",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.runTests",
+                "title": "Run Odoo Tests",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.openShell",
+                "title": "Open Odoo Shell",
+                "category": "Odoo Dev Kit"
+            },
+            {
+                "command": "odoo-dev-kit.refreshProject",
+                "title": "Refresh Odoo Project",
+                "category": "Odoo Dev Kit"
             }
         ],
+        "configuration": {
+            "title": "Odoo Dev Kit",
+            "properties": {
+                "odooDevKit.odooBinPath": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Absolute path to `odoo-bin`. Overrides the sidebar configuration. When empty, the extension falls back to the sidebar and then to an `odoo-bin` found in an open workspace folder."
+                },
+                "odooDevKit.pythonPath": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Python environment used to run Odoo. Accepts a virtualenv directory, a `bin/python` executable, or a `bin/activate` script."
+                },
+                "odooDevKit.addonsPaths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "markdownDescription": "Addons paths passed as `--addons-path`. When non-empty, these replace the addons configured in the sidebar."
+                },
+                "odooDevKit.defaultDatabase": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Database used when no database is set in the sidebar."
+                }
+            }
+        },
         "viewsContainers": {
             "activitybar": [
                 {
@@ -54,9 +117,10 @@
         "vscode:prepublish": "npm run compile",
         "compile": "tsc -p ./",
         "watch": "tsc -watch -p ./",
-        "pretest": "npm run compile && npm run lint",
         "lint": "eslint src",
-        "test": "vscode-test"
+        "pretest": "npm run compile && npm run lint",
+        "test": "mocha \"out/test/unit/**/*.test.js\"",
+        "test:integration": "vscode-test"
     },
     "devDependencies": {
         "@types/mocha": "^10.0.10",
@@ -65,6 +129,7 @@
         "@vscode/test-cli": "^0.0.12",
         "@vscode/test-electron": "^2.5.2",
         "eslint": "^9.39.2",
+        "mocha": "^11.7.5",
         "typescript": "^5.9.3",
         "typescript-eslint": "^8.54.0"
     },
