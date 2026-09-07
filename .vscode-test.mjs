@@ -5,5 +5,5 @@ import { defineConfig } from "@vscode/test-cli";
 // under plain mocha via `npm test`.
 export default defineConfig({
 	files: "out/test/integration/**/*.test.js",
-	mocha: { timeout: 60000 },
+	mocha: { ui: "bdd", timeout: 60000 },
 });
