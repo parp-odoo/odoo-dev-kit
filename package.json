@@ -1,8 +1,8 @@
 {
     "name": "odoo-dev-kit",
     "displayName": "Odoo Dev Kit",
-    "description": "Run a simple Odoo database initialization command and stream the server logs directly in the VSCode terminal",
-    "version": "0.1.5",
+    "description": "Run Odoo and switch branches across all your repos from one VS Code sidebar.",
+    "version": "1.0.0",
     "publisher": "ParthPatel",
     "repository": {
         "type": "git",

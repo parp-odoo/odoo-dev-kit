@@ -1,8 +1,21 @@
-# Odoo Dev Kit - Changelog
+# Changelog
+
+All notable changes to Odoo Dev Kit are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Architecture
+## [1.0.0] - 2026-11-29
+
+### Added
+
+* Command palette commands: Start / Stop / Restart Odoo Server, Initialize Database, Upgrade Module, Run Odoo Tests, Open Odoo Shell, and Refresh Odoo Project (replacing the `Hello Odoo` sample command).
+* `odooDevKit.odooBinPath`, `odooDevKit.pythonPath`, `odooDevKit.addonsPaths`, and `odooDevKit.defaultDatabase` settings.
+* A unit test suite (`npm test`) that runs without VS Code, plus an activation smoke test (`npm run test:integration`), and a GitHub Actions CI workflow running them on every push and pull request.
+* Contributor docs: `CONTRIBUTING.md`, issue and pull request templates, and a demo GIF in the README.
+
+### Changed
 
 * Reorganized the extension into a feature-oriented architecture: pure Odoo domain (`src/core`), feature services (`src/features`), adapters (`src/infrastructure`), and thin VS Code surfaces (`src/webview`, `src/commands`). See `docs/ARCHITECTURE.md`.
 * Replaced the string-keyed service registry and its runtime handler discovery with an explicit, typed `Services` record built in one composition root (`Application`).
@@ -11,19 +24,11 @@
 * Made the server lifecycle an explicit state machine (`stopped`, `starting`, `running`, `stopping`, `failed`) owned by `ServerService`; the sidebar renders that state instead of guessing it.
 * Replaced the untyped webview message bag with two discriminated unions, mirrored in `media/protocol.js` and checked by a test.
 
-### Commands & Configuration
-
-* Replaced the `Hello Odoo` sample command with: Start / Stop / Restart Odoo Server, Initialize Database, Upgrade Module, Run Odoo Tests, Open Odoo Shell, and Refresh Odoo Project.
-* Added `odooDevKit.odooBinPath`, `odooDevKit.pythonPath`, `odooDevKit.addonsPaths`, and `odooDevKit.defaultDatabase` settings.
-
-### Fixes
+### Fixed
 
 * The sidebar now reports the server as stopped when its terminal is closed or the run finishes. The previous listeners watched a terminal the provider never created, so the indicator stayed lit.
 * Sidebar state is persisted before the request that depends on it is handled, so running the server immediately after editing a field uses the new value.
-
-### Developer experience
-
-* Added a unit test suite (`npm test`) that runs without VS Code, plus an activation smoke test (`npm run test:integration`). `npm test` previously failed for lack of a `@vscode/test-cli` configuration.
+* `npm test` previously failed for lack of a `@vscode/test-cli` configuration; the integration suite now runs with mocha's `bdd` interface.
 
 ## [0.1.3]
 

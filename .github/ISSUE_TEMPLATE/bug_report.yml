@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Odoo Dev Kit does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      description: Extensions view → Odoo Dev Kit, e.g. 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: vscode
+    attributes:
+      label: VS Code version and OS
+      placeholder: VS Code 1.95, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: odoo
+    attributes:
+      label: Odoo version / branch
+      placeholder: 18.0, saas-18.2, master
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the Server view
+        2. Click Run
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output panel → "Odoo Dev Kit", and the terminal output. Remove any passwords or private paths.
+      render: text

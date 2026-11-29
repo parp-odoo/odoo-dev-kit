@@ -4,3 +4,9 @@ node_modules
 .vscode-test/
 *.vsix
 .codex
+
+# secrets and local env
+.env
+.env.*
+*.pem
+*.key

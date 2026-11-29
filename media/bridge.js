@@ -29,6 +29,25 @@ export class Bridge {
 		return () => handlers.delete(handler);
 	}
 
+	/** Delivers one host event to the handlers subscribed to its type. */
+	_dispatch(message) {
+		if (!message || typeof message.type !== "string") {
+			return;
+		}
+		const handlers = this._handlers.get(message.type);
+		if (!handlers) {
+			return;
+		}
+		// Copy first: a handler may unsubscribe itself (see `initialize`).
+		for (const handler of [...handlers]) {
+			try {
+				handler(message);
+			} catch (error) {
+				console.error(`Odoo Dev Kit: handler for "${message.type}" failed`, error);
+			}
+		}
+	}
+
 	/** Subscribes to several events at once; returns one unsubscribe function. */
 	onMany(handlersByType) {
 		const offs = Object.entries(handlersByType).map(([type, handler]) =>
